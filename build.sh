@@ -31,8 +31,32 @@ cp patches/*.patch "$WORK_DIR/VLCKit/libvlc/patches/"
 # (the minimum is 12.0).
 sed -i '' 's/MACOSX_DEPLOYMENT_TARGET = 10\.[0-9]*;/MACOSX_DEPLOYMENT_TARGET = 12.0;/' \
     "$WORK_DIR/VLCKit/VLCKit.xcodeproj/project.pbxproj"
+# pipe2() and dup3() are declared in the macOS 27 SDK and are available only on
+# macOS 27 and later. Without this, libVLC's configure finds pipe2, vlc_pipe()
+# calls it through a weak import, and the app crashes by jumping to address 0
+# on macOS 26 and earlier when it starts playback. VLCKit's build script turns
+# off functions newer than the minimum OS with ac_cv_func_*=no, but its list
+# does not have these yet. Editing the script also makes it reconfigure libVLC.
+if ! grep -q 'ac_cv_func_pipe2=no' "$WORK_DIR/VLCKit/buildMobileVLCKit.sh"; then
+    sed -i '' 's/^\( *\)export ac_cv_func_timespec_get=no$/&\
+\
+\1# Added symbols in macOS 27 \/ iOS 27 (added by vlckit-macos-patched)\
+\1export ac_cv_func_pipe2=no\
+\1export ac_cv_func_dup3=no/' "$WORK_DIR/VLCKit/buildMobileVLCKit.sh"
+    grep -q 'ac_cv_func_pipe2=no' "$WORK_DIR/VLCKit/buildMobileVLCKit.sh"
+fi
 
 (cd "$WORK_DIR/VLCKit" && ./buildVLCKit.sh)
+
+# Fail if the framework still imports functions that are missing on older
+# macOS versions (see above).
+binary="$WORK_DIR/VLCKit/build/VLCKit.xcframework/macos-arm64_x86_64/VLCKit.framework/Versions/A/VLCKit"
+for arch in arm64 x86_64; do
+    if dyld_info -arch "$arch" -imports "$binary" | grep -E ' _(pipe2|dup3)( |$)'; then
+        echo "error: $arch still imports functions that need macOS 27" >&2
+        exit 1
+    fi
+done
 
 archive="$WORK_DIR/VLCKit.xcframework.zip"
 rm -f "$archive"
