@@ -46,6 +46,22 @@ if ! grep -q 'ac_cv_func_pipe2=no' "$WORK_DIR/VLCKit/buildMobileVLCKit.sh"; then
     grep -q 'ac_cv_func_pipe2=no' "$WORK_DIR/VLCKit/buildMobileVLCKit.sh"
 fi
 
+# libVLC's build downloads each source from the VideoLAN mirror with
+# "curl -f -L --retry 3" and falls back to the original site if that fails.
+# The mirror does not have some of them (yasm 1.3.0 and meson 0.63.0 as of
+# 2026-12-23), and the curl 8.14.1 in /usr/bin of macOS 27.3 exits with 0 for
+# a 404 when both -f and --retry are given, so the fallback never runs and the
+# build stops at the checksum check. With --retry-all-errors it exits with 22
+# again. VLC's build scripts put $VLC_PATH before /usr/bin in PATH.
+curl_wrapper_dir="$WORK_DIR/curl-wrapper"
+mkdir -p "$curl_wrapper_dir"
+cat > "$curl_wrapper_dir/curl" <<'EOF'
+#!/bin/sh
+exec /usr/bin/curl --retry-all-errors "$@"
+EOF
+chmod +x "$curl_wrapper_dir/curl"
+export VLC_PATH="$curl_wrapper_dir${VLC_PATH:+:$VLC_PATH}"
+
 (cd "$WORK_DIR/VLCKit" && ./buildVLCKit.sh)
 
 # Fail if the framework still imports functions that are missing on older
